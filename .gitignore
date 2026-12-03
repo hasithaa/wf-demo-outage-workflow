@@ -1,0 +1,4 @@
+config/ai-provider.toml
+**/target/
+**/Config.toml
+.DS_Store

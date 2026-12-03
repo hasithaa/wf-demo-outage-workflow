@@ -1,0 +1,10 @@
+[package]
+org = "demo"
+name = "outage_restoration"
+version = "0.1.0"
+distribution = "2201.14.1"
+title = "outage_restoration"
+
+[build-options]
+sticky = true
+remoteManagement = true

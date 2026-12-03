@@ -1,0 +1,102 @@
+# The outage restoration demo in one stack: `docker compose up -d --build`.
+#
+#   grid         the utility's systems (simulated) and the demo screens               :8090
+#                  /          control room      /customer   Elena's phone      /crew   the field crew's tablet
+#   integration  outage_restoration, built in Choreo Integrator: the durable agent   :9090
+#   icp          Integration Control Plane 2.1.0: runs, traces, the operator's approval   :9446 (admin / admin)
+#   temporal     the durable workflow runtime                                        :7233
+#   mysql        ICP and Temporal data                                               :3306
+name: outage-demo
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot", "--silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  temporal:
+    image: temporalio/auto-setup:1.29.7
+    environment:
+      DB: mysql8
+      DB_PORT: 3306
+      MYSQL_SEEDS: mysql
+      MYSQL_USER: root
+      MYSQL_PWD: root
+      DEFAULT_NAMESPACE_RETENTION: 72h
+    ports:
+      - "7233:7233"
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  icp:
+    image: wso2/wso2-integration-control-plane:2.1.0
+    volumes:
+      # The image copies the config volume over its install at start.
+      - ./icp/deployment.toml:/home/wso2carbon/wso2-config-volume/conf/deployment.toml:ro
+    ports:
+      - "9446:9446"
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  # Mints the secret the integration registers with ICP; it exists only once ICP is running.
+  icp-seed:
+    build: ./seed
+    environment:
+      ICP_URL: https://icp:9446
+      INTEGRATIONS: outage
+    volumes:
+      - icp-secrets:/secrets
+    depends_on:
+      - icp
+
+  integration:
+    build:
+      context: .
+      dockerfile: docker/ballerina.Dockerfile
+      args:
+        SRC: integration
+        PKG: outage_restoration
+    environment:
+      ICP_SECRET_FILE: /secrets/outage.secret
+      ICP_PROJECT: outage
+      ICP_INTEGRATION: outage_restoration
+      ICP_RUNTIME_HOST_URL: http://integration
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./config/integration.toml:/app/config/Config.toml:ro
+      # The model: config/ai-provider.toml, the [ballerina.ai.wso2ProviderConfig] section (see README). Not in git.
+      - ./config:/app/extra:ro
+      - icp-secrets:/secrets:ro
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+      icp-seed:
+        condition: service_completed_successfully
+
+  grid:
+    build: ./grid
+    environment:
+      INTEGRATION_URL: http://integration:9090
+      ICP_PUBLIC_URL: https://localhost:9446
+    ports:
+      - "8090:8090"
+
+volumes:
+  mysql-data:
+  icp-secrets:

@@ -1,0 +1,5 @@
+# Copy to config/ai-provider.toml and paste the section WSO2 Integrator writes when you configure the default model
+# provider (Configure default WSO2 model provider). The access token expires; refresh it before a demo.
+[ballerina.ai.wso2ProviderConfig]
+serviceUrl = "<from WSO2 Integrator>"
+accessToken = "<from WSO2 Integrator>"

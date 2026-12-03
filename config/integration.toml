@@ -1,0 +1,13 @@
+# outage_restoration in docker compose. Running it from Choreo Integrator instead: put the same values in
+# integration/outage_restoration/Config.toml with gridUrl = "http://localhost:8090" and url = "localhost:7233".
+gridUrl = "http://grid:8090"
+
+[ballerina.workflow]
+mode = "LOCAL"
+url = "temporal:7233"
+
+[ballerina.workflow.management.rest]
+enableManagementApi = true
+port = 8234
+# Not published outside the compose network; the ICP console reaches it with the integration's secret as an API key.
+enableBasicAuth = false
