@@ -48,6 +48,8 @@ services:
       - ./icp/deployment.toml:/home/wso2carbon/wso2-config-volume/conf/deployment.toml:ro
     ports:
       - "9446:9446"
+      # Where integrations register; published so one run from Choreo Integrator on this machine can join.
+      - "9445:9445"
     depends_on:
       mysql:
         condition: service_healthy
