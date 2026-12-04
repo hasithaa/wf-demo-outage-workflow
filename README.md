@@ -84,11 +84,17 @@ The activities call the simulated systems in `grid` (`gridUrl`).
 
 Create the project in Choreo Integrator and follow the files in `integration/outage_restoration`: the types, the
 `gridClient` connection, the five activities, the durable agent with its tools, data event and approval, and the HTTP
-service. Then enable ICP monitoring. To run it from the Integrator against this stack, start everything but the
-integration (`docker compose up -d --scale integration=0`), point the screens at it
+service. Then enable ICP monitoring and the Workflow Management API (both on the integration's overview; the second
+adds the `ballerina/workflow.management.rest` import). To run it from the Integrator against this stack, start
+everything but the integration (`docker compose up -d --scale integration=0`), point the screens at it
 (`INTEGRATION_URL=http://host.docker.internal:9090 MANAGEMENT_URL=http://host.docker.internal:8234 docker compose up -d
 grid`) and put `config/integration.toml`'s values in the project's `Config.toml`, with `gridUrl =
-"http://localhost:8090"`, `url = "localhost:7233"` and `jwksUrl = "http://localhost:8090/oidc/jwks"`.
+"http://localhost:8090"`, `url = "localhost:7233"` and `jwksUrl = "http://localhost:8090/oidc/jwks"`. To report to
+the stack's ICP, add a `[wso2.icp.runtime.bridge]` section with `serverUrl = "https://localhost:9445"`, `project =
+"outage"`, `integration = "outage_restoration"`, `environment = "dev"`, `runtimeHostUrl = "http://host.docker.internal"`
+and `secret` set to the stack's integration secret (`docker run --rm --entrypoint cat -v outage-demo_icp-secrets:/s
+outage-demo-icp-seed /s/outage.secret`). The Integrator's own ICP server stays off, so answer **Run Anyway** when Run
+asks about it.
 
 For a quick test with no stack at all but `grid`: run it from the Integrator in memory with the Integrator's own ICP,
 start an outage with `curl -X POST localhost:9090/outages -H 'Content-Type: application/json' -d '{"caseId":
