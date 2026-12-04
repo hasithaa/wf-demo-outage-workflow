@@ -17,14 +17,18 @@
 
 // The utility's systems for the outage demo, simulated: outage management (OMS), switching (SCADA), customer
 // messages (CRM) and crew dispatch (WFM). The integration's activities call these; three screens watch them:
-// /customer (Elena's phone), /crew (the field crew's tablet) and / (the control-room wall).
+// /customer (Elena's phone), /crew (the field crew's tablet) and / (the control room, where the operator signs in
+// with Thunder and approves switching through the Workflow Management API).
 import http from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PORT = Number(process.env.PORT || 8090);
 const INTEGRATION_URL = process.env.INTEGRATION_URL || 'http://integration:9090';
+const MANAGEMENT_URL = process.env.MANAGEMENT_URL || 'http://integration:8234';
+const THUNDER_URL = process.env.THUNDER_URL || 'https://thunder:8090';
 const ICP_URL = process.env.ICP_PUBLIC_URL || 'https://localhost:9446';
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 
@@ -56,12 +60,16 @@ function step(c, system, label, detail) {
     publish();
 }
 
+// A case the screens did not open (a run started with curl) opens on the systems' first call.
 function caseOf(body) {
-    const c = state.cases[body.caseId];
-    if (!c) {
-        throw Object.assign(new Error(`unknown case ${body.caseId}`), { status: 404 });
+    if (!body.caseId) {
+        throw Object.assign(new Error('no caseId'), { status: 400 });
     }
-    return c;
+    if (!state.cases[body.caseId]) {
+        state.cases[body.caseId] = { caseId: body.caseId, ...CUSTOMER, workflowId: '', steps: [], messages: [], crew: null,
+            restored: false, reportedAt: new Date().toISOString() };
+    }
+    return state.cases[body.caseId];
 }
 
 // The systems the integration's activities call.
@@ -165,12 +173,58 @@ function readBody(req) {
 }
 
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml' };
-const PAGES = { '/': 'control.html', '/customer': 'customer.html', '/crew': 'crew.html' };
+const PAGES = { '/': 'control.html', '/customer': 'customer.html', '/crew': 'crew.html', '/callback/': 'callback.html' };
+
+// Thunder serves TLS with the demo's own certificate, so these calls skip its check.
+const insecure = new https.Agent({ rejectUnauthorized: false });
+
+// Passes a request on to `target` and streams the answer back. `headers` replaces or (with '') drops request headers.
+function proxy(req, res, target, headers = {}) {
+    const url = new URL(target);
+    const out = { ...req.headers, host: url.host };
+    for (const [k, v] of Object.entries(headers)) {
+        if (v) {
+            out[k] = v;
+        } else {
+            delete out[k];
+        }
+    }
+    const client = url.protocol === 'https:' ? https : http;
+    const upstream = client.request(url, { method: req.method, headers: out, agent: url.protocol === 'https:' ? insecure : undefined },
+        (answer) => {
+            res.writeHead(answer.statusCode ?? 502, answer.headers);
+            answer.pipe(res);
+        });
+    upstream.on('error', (e) => send(res, 502, { error: e.message }));
+    req.pipe(upstream);
+}
+
+// Sign-in and approvals for the control room: the token exchange and Thunder's signing keys (the Workflow Management
+// API fetches them from here, over plain HTTP), and the API itself. The operator's access token goes on in
+// X-JWT-Assertion; identity headers from the browser are dropped.
+function forward(req, res, url) {
+    if (url.pathname === '/oidc/token') {
+        return proxy(req, res, `${THUNDER_URL}/oauth2/token`), true;
+    }
+    if (url.pathname === '/oidc/jwks') {
+        return proxy(req, res, `${THUNDER_URL}/oauth2/jwks`), true;
+    }
+    if (url.pathname.startsWith('/api/workflow/')) {
+        return proxy(req, res, `${MANAGEMENT_URL}${url.pathname.slice(4)}${url.search}`, {
+            'x-jwt-assertion': req.headers.authorization ?? '', authorization: '', 'x-user-id': '', 'x-user-roles': '',
+            'x-api-key': '',
+        }), true;
+    }
+    return false;
+}
 
 http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const key = `${req.method} ${url.pathname}`;
     try {
+        if (forward(req, res, url)) {
+            return;
+        }
         if (key === 'GET /api/state') {
             return send(res, 200, state);
         }

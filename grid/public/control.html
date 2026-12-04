@@ -13,23 +13,44 @@
   .feeder.isolated { border-color: var(--amber); }
   .case { display: flex; gap: 24px; margin-top: 16px; flex-wrap: wrap; }
   .case div b { display: block; font-size: 18px; }
-  .bar { display: flex; gap: 10px; align-items: center; }
+  .bar { display: flex; gap: 12px; align-items: center; }
+  .left { display: flex; flex-direction: column; gap: 18px; }
+  .task { border: 1px solid var(--violet); border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; }
+  .task.fresh { animation: glow 1.6s ease-out; }
+  @keyframes glow { from { box-shadow: 0 0 0 6px rgba(139,108,255,.45); } to { box-shadow: 0 0 0 0 rgba(139,108,255,0); } }
+  .task h3 { margin: 0 0 4px; font-size: 16px; }
+  .task dl { display: grid; grid-template-columns: 90px 1fr; gap: 4px 12px; margin: 10px 0 14px; }
+  .task dt { color: var(--muted); }
+  .task dd { margin: 0; font-weight: 600; }
+  .task .actions { display: flex; gap: 10px; justify-content: flex-end; }
+  button.approve { background: var(--green); }
+  .who { font-size: 13px; }
+  .who b { display: block; font-size: 14px; }
+  .note { color: var(--muted); padding: 6px 0; }
 </style>
 </head>
 <body>
 <header>
   <div><h1>Control room</h1><span class="tag">Outage restoration · Riverside network</span></div>
   <div class="bar">
-    <a id="icp" class="muted" target="_blank" rel="noopener">Open ICP for approvals ↗</a>
+    <a id="icp" class="muted" target="_blank" rel="noopener">Open ICP ↗</a>
     <button class="ghost" id="reset">Reset demo</button>
+    <span class="who" id="who"></span>
+    <button id="signin">Sign in</button>
   </div>
 </header>
 <main class="grid">
-  <section class="panel">
-    <h2>Network</h2>
-    <div class="feeders" id="feeders"></div>
-    <div class="case" id="case"></div>
-  </section>
+  <div class="left">
+    <section class="panel">
+      <h2>Network</h2>
+      <div class="feeders" id="feeders"></div>
+      <div class="case" id="case"></div>
+    </section>
+    <section class="panel" id="approvals-panel">
+      <h2>Approvals</h2>
+      <div id="approvals"></div>
+    </section>
+  </div>
   <section class="panel">
     <h2>What the agent did</h2>
     <ul class="steps" id="steps"></ul>
@@ -54,6 +75,89 @@
       : '<li class="empty">No outage. Report one from the customer app.</li>';
   });
   document.getElementById('reset').onclick = () => post('/api/reset');
+</script>
+<script type="module">
+  // The operator's approvals: the Workflow Management API lists the pending reviews the signed-in user may decide
+  // (the restoreLine approval is addressed to the Operator role), and records the decision as that user.
+  import { signIn, signOut, user, api } from './auth.js';
+  import { esc } from './app.js';
+  const me = user();
+  const box = document.getElementById('approvals');
+  const signin = document.getElementById('signin');
+  const LABELS = { caseId: 'Case', feederId: 'Feeder', action: 'Action' };
+  const decided = new Set();
+  let seen = null;
+
+  if (me) {
+    document.getElementById('who').innerHTML = `<b>${esc(me.name)}</b><span class="muted">${esc(me.groups.join(', '))}</span>`;
+    signin.textContent = 'Sign out';
+    signin.className = 'ghost';
+    signin.onclick = signOut;
+  } else {
+    signin.onclick = () => signIn('/');
+  }
+
+  async function refresh() {
+    if (!me) {
+      box.innerHTML = '<div class="note">Sign in as an operator to see the approvals waiting for you.</div>';
+      return;
+    }
+    if (!me.groups.includes('Operator')) {
+      box.innerHTML = `<div class="note">Approvals are for operators. ${esc(me.name)} is not one.</div>`;
+      return;
+    }
+    try {
+      const page = await api('review-activities?status=PENDING&limit=20');
+      const list = (Array.isArray(page) ? page : page?.items || page?.tasks || []).filter((t) => !decided.has(t.taskId));
+      const tasks = await Promise.all(list.map((t) => api(`review-activities/${encodeURIComponent(t.taskId)}`)));
+      render(tasks);
+    } catch (e) {
+      console.warn('approvals refresh failed', e);
+    }
+  }
+
+  function render(tasks) {
+    const signature = tasks.map((t) => t.taskId).join(',');
+    if (signature === box.dataset.signature) return;
+    box.dataset.signature = signature;
+    const before = seen;
+    seen = new Set(tasks.map((t) => t.taskId));
+    box.innerHTML = tasks.length ? tasks.map((t) => card(t, before && !before.has(t.taskId))).join('')
+      : '<div class="note">Nothing waiting for you.</div>';
+    box.querySelectorAll('[data-decide]').forEach((b) => b.addEventListener('click', () => decide(b)));
+  }
+
+  function card(t, fresh) {
+    const input = t.taskInput || {};
+    const name = String(t.activityName || '').split('.').pop();
+    const rows = Object.entries(input).map(([k, v]) => `<dt>${esc(LABELS[k] || k)}</dt><dd>${esc(v)}</dd>`).join('');
+    return `<div class="task${fresh ? ' fresh' : ''}">
+        <h3>${esc(t.title || `Approval required: ${name}`)}</h3>
+        <div class="muted">The agent proposes to run <b>${esc(name)}</b> with these arguments.</div>
+        <dl>${rows}</dl>
+        <div class="actions">
+          <button class="ghost" data-decide="reject" data-task="${esc(t.taskId)}">Reject</button>
+          <button class="approve" data-decide="proceed" data-task="${esc(t.taskId)}">Approve</button>
+        </div></div>`;
+  }
+
+  async function decide(button) {
+    const taskId = button.dataset.task;
+    const card = button.closest('.task');
+    card.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    try {
+      await api(`review-activities/${encodeURIComponent(taskId)}/${button.dataset.decide}`, { method: 'POST', body: '{}' });
+      decided.add(taskId);
+      card.innerHTML = `<div class="note">${button.dataset.decide === 'proceed' ? 'Approved. The agent switches the line on.' : 'Rejected.'}</div>`;
+      setTimeout(() => { box.dataset.signature = 'stale'; refresh(); }, 2500);
+    } catch (e) {
+      card.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+      alert(`The decision could not be saved: ${e.message}`);
+    }
+  }
+
+  refresh();
+  setInterval(refresh, 2000);
 </script>
 </body>
 </html>

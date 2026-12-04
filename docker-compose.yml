@@ -1,9 +1,11 @@
 # The outage restoration demo in one stack: `docker compose up -d --build`.
 #
 #   grid         the utility's systems (simulated) and the demo screens               :8090
-#                  /          control room      /customer   Elena's phone      /crew   the field crew's tablet
+#                  /          control room: the operator signs in and approves switching
+#                  /customer  Elena's phone      /crew   the field crew's tablet
 #   integration  outage_restoration, built in Choreo Integrator: the durable agent   :9090
-#   icp          Integration Control Plane 2.1.0: runs, traces, the operator's approval   :9446 (admin / admin)
+#   thunder      Thunder, the identity provider: sign-in for the control room and ICP   :8095 (sam@example.com / demo12345)
+#   icp          Integration Control Plane 2.1.0: runs and traces                     :9446 (SSO, or admin / admin)
 #   temporal     the durable workflow runtime                                        :7233
 #   mysql        ICP and Temporal data                                               :3306
 name: outage-demo
@@ -49,6 +51,8 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
+      thunder:
+        condition: service_started
 
   # Mints the secret the integration registers with ICP; it exists only once ICP is running.
   icp-seed:
@@ -60,6 +64,31 @@ services:
       - icp-secrets:/secrets
     depends_on:
       - icp
+
+  # Thunder is the identity provider for the control room and the ICP console. First boot runs setup.sh once, then
+  # serves the declared user, group and OAuth clients (seed/thunder). The TLS pair is the demo's own (localhost,
+  # thunder). Browsers reach it at https://localhost:8095 (its public URL and token issuer); containers at
+  # https://thunder:8090.
+  thunder:
+    image: ghcr.io/thunder-id/thunderid:1.0.1
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        sed -i -e 's|public_url: "https://localhost:8090"|public_url: "https://localhost:8095"|' \
+               -e 's|- "https://localhost:8090"|- "https://localhost:8095"|' deployment.yaml
+        [ -f config/certs/crypto.key ] || ./setup.sh
+        exec ./start.sh /opt/demo/thunder-resources.yaml
+    environment:
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: admin12345
+    volumes:
+      - thunder-config:/opt/thunderid/config
+      - thunder-db:/opt/thunderid/database
+      - ./seed/thunder/thunder-resources.yaml:/opt/demo/thunder-resources.yaml:ro
+      - ./seed/thunder-tls/server.cert:/opt/thunderid/config/certs/server.cert:ro
+      - ./seed/thunder-tls/server.key:/opt/thunderid/config/certs/server.key:ro
+    ports:
+      - "8095:8090"
 
   integration:
     build:
@@ -92,11 +121,16 @@ services:
   grid:
     build: ./grid
     environment:
-      INTEGRATION_URL: http://integration:9090
+      INTEGRATION_URL: ${INTEGRATION_URL:-http://integration:9090}
+      # The Workflow Management API the control room uses for approvals, and Thunder for its sign-in.
+      MANAGEMENT_URL: ${MANAGEMENT_URL:-http://integration:8234}
+      THUNDER_URL: https://thunder:8090
       ICP_PUBLIC_URL: https://localhost:9446
     ports:
       - "8090:8090"
 
 volumes:
+  thunder-config:
+  thunder-db:
   mysql-data:
   icp-secrets:
