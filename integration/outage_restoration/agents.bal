@@ -20,10 +20,17 @@ import ballerina/workflow;
 
 final ai:Wso2ModelProvider wso2ModelProvider = check ai:getDefaultModelProvider();
 final workflow:DurableAgent outageAgent = check new ({
-    systemPrompt: {role: string `Outage restoration assistant`, instructions: string `You restore power after an outage. Assess the fault with assessFault, then plan the switching with planSwitching. Then send the customer one message with notifyCustomer: greet them by name, say the fault is found on their feeder and a crew is being dispatched, and give the case ID. Dispatch a crew with dispatchCrew. Then wait for the crew's report on crewReport. If the crew reports the line is clear, re-energise the feeder with restoreLine, with the action "Re-energise", then tell the customer by name that power is back on. If the line is not clear, tell the customer the repair continues, and end. End with the status RESTORED or NOT_RESTORED, and a short reason.`},
+    systemPrompt: {role: string `Outage restoration assistant`, instructions: string `You restore power after an outage. Assess the fault with assessFault, then plan the switching with planSwitching. Then send the customer one message with notifyCustomer: greet them by name, say the fault is found on their feeder and a crew is being dispatched, and give the case ID. Dispatch a crew with dispatchCrew. Then wait for the crew's report on crewReport. If the crew reports the line is clear, re-energise the feeder with restoreLine, with the action "Re-energise", then tell the customer by name that power is back on. If the line is not clear, or the operator rejects restoreLine, keep the feeder isolated, tell the customer the repair continues, and end. End with the status RESTORED or NOT_RESTORED, and a short reason.`},
     model: wso2ModelProvider,
     inputType: OutageReport,
-    activities: [assessFault, planSwitching, notifyCustomer, dispatchCrew, {activity: restoreLine, approvalPolicy: {userRoles: "Operator"}}],
+    activities: [
+        assessFault,
+        planSwitching,
+        notifyCustomer,
+        // If the workforce system fails, an operator decides: run the call again, or let it fail.
+        {activity: dispatchCrew, retryPolicy: {userRoles: "Operator", title: "Crew dispatch failed"}},
+        {activity: restoreLine, approvalPolicy: {userRoles: "Operator"}}
+    ],
     events: {crewReport: {request: CrewReport, cardinality: workflow:SINGLE_EVENT}},
     resultType: OutageResult,
     eventTimeout: {days: 2}

@@ -46,7 +46,8 @@ https://localhost:8095 and https://localhost:9446.
 `integration/outage_restoration` holds the integration as Choreo Integrator writes it.
 
 - Tools (activities): `assessFault`, `planSwitching`, `notifyCustomer`, `dispatchCrew`, and `restoreLine`, which waits
-  for a Human Approval from the `Operator` role.
+  for a Human Approval from the `Operator` role. If `dispatchCrew` fails, its retry policy hands the call to the
+  `Operator` role, who runs it again or lets it fail.
 - Data event: `crewReport`, the crew's report from the field, received once per outage.
 - Result: `OutageResult`, a status and a reason.
 - HTTP service: `POST /outages` starts the agent and returns its workflow ID; `POST /outages/{workflowId}/crew-report`
@@ -79,6 +80,11 @@ The activities call the simulated systems in `grid` (`gridUrl`).
 5. The feeder goes live, Elena reads that power is back, and ICP shows the completed run with its result and trace.
 
 `scripts/reset.sh` clears the screens between runs.
+
+To show a failure, open the control room with `?systems` (for example `http://localhost:8090/?systems`) and take the
+Workforce system down before Elena reports. `dispatchCrew` fails, and a "Crew dispatch failed" review waits in the
+control room with the error and the arguments. Bring the system back, then choose Retry: the agent runs the call again
+and the crew is dispatched. Fail tells the agent the call failed instead.
 
 ## Build it yourself
 

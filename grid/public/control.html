@@ -27,6 +27,12 @@
   .who { font-size: 13px; }
   .who b { display: block; font-size: 14px; }
   .note { color: var(--muted); padding: 6px 0; }
+  .systems { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .system { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+  .system.down { border-color: var(--red); box-shadow: 0 0 0 1px var(--red) inset; }
+  .system button { font-size: 12px; padding: 4px 10px; }
+  .task.failure { border-color: var(--red); }
+  .task .error { color: var(--red); font-family: var(--mono, monospace); font-size: 13px; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -45,6 +51,10 @@
       <h2>Network</h2>
       <div class="feeders" id="feeders"></div>
       <div class="case" id="case"></div>
+    </section>
+    <section class="panel" id="systems-panel" hidden>
+      <h2>Systems</h2>
+      <div class="systems" id="systems"></div>
     </section>
     <section class="panel" id="approvals-panel">
       <h2>Approvals</h2>
@@ -75,6 +85,17 @@
       : '<li class="empty">No outage. Report one from the customer app.</li>';
   });
   document.getElementById('reset').onclick = () => post('/api/reset');
+  const SYSTEMS = { OMS: 'Outage management', SCADA: 'SCADA', CRM: 'Customer messages', WFM: 'Workforce' };
+  watch((state) => {
+    // A demo control: shown with ?systems in the address, or while a system is down.
+    const down = Object.values(state.systems || {}).includes('down');
+    document.getElementById('systems-panel').hidden = !(down || new URLSearchParams(location.search).has('systems'));
+    const box = document.getElementById('systems');
+    box.innerHTML = Object.entries(state.systems || {}).map(([name, s]) => `<div class="system ${s}">
+        <b>${esc(SYSTEMS[name] || name)}</b><span class="pill ${s === 'up' ? 'live' : 'fault'}">${s}</span>
+        <button class="ghost" data-system="${esc(name)}" data-to="${s === 'up' ? 'down' : 'up'}">${s === 'up' ? 'Take down' : 'Bring back'}</button></div>`).join('');
+    box.querySelectorAll('[data-system]').forEach((b) => { b.onclick = () => post('/api/systems', { name: b.dataset.system, status: b.dataset.to }); });
+  });
 </script>
 <script type="module">
   // The operator's approvals: the Workflow Management API lists the pending reviews the signed-in user may decide
@@ -131,6 +152,18 @@
     const input = t.taskInput || {};
     const name = String(t.activityName || '').split('.').pop();
     const rows = Object.entries(input).map(([k, v]) => `<dt>${esc(LABELS[k] || k)}</dt><dd>${esc(v)}</dd>`).join('');
+    if (t.trigger === 'ON_FAILURE') {
+      // A failure review: the automatic retries are spent and the operator decides whether to run the call again.
+      return `<div class="task failure${fresh ? ' fresh' : ''}">
+        <h3>${esc(t.title || `${name} failed`)}</h3>
+        <div class="muted">The agent's call to <b>${esc(name)}</b> failed after its automatic retries.</div>
+        <div class="error">${esc(t.errorMessage || '')}</div>
+        <dl>${rows}</dl>
+        <div class="actions">
+          <button class="ghost" data-decide="reject" data-task="${esc(t.taskId)}" data-kind="failure">Fail</button>
+          <button class="approve" data-decide="proceed" data-task="${esc(t.taskId)}" data-kind="failure">Retry</button>
+        </div></div>`;
+    }
     return `<div class="task${fresh ? ' fresh' : ''}">
         <h3>${esc(t.title || `Approval required: ${name}`)}</h3>
         <div class="muted">The agent proposes to run <b>${esc(name)}</b> with these arguments.</div>
@@ -148,7 +181,10 @@
     try {
       await api(`review-activities/${encodeURIComponent(taskId)}/${button.dataset.decide}`, { method: 'POST', body: '{}' });
       decided.add(taskId);
-      card.innerHTML = `<div class="note">${button.dataset.decide === 'proceed' ? 'Approved. The agent switches the line on.' : 'Rejected.'}</div>`;
+      const failure = button.dataset.kind === 'failure';
+      card.innerHTML = `<div class="note">${button.dataset.decide === 'proceed'
+        ? (failure ? 'Retrying. The agent runs the call again.' : 'Approved. The agent switches the line on.')
+        : (failure ? 'Failed. The agent is told the call failed.' : 'Rejected.')}</div>`;
       setTimeout(() => { box.dataset.signature = 'stale'; refresh(); }, 2500);
     } catch (e) {
       card.querySelectorAll('button').forEach((b) => { b.disabled = false; });

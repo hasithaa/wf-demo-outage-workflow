@@ -42,6 +42,8 @@ const clients = new Set();
 function fresh() {
     return {
         feeders: Object.fromEntries(FEEDERS.map((f) => [f, 'live'])),
+        // The four systems; the control room can take one down to show the agent's failure handling.
+        systems: { OMS: 'up', SCADA: 'up', CRM: 'up', WFM: 'up' },
         cases: {},
         icpUrl: ICP_URL,
     };
@@ -96,6 +98,10 @@ const systems = {
     },
     'POST /wfm/dispatch': (body) => {
         const c = caseOf(body);
+        if (state.systems.WFM === 'down') {
+            step(c, 'WFM', 'Dispatch failed', 'Workforce system unavailable (503)');
+            throw Object.assign(new Error('workforce system unavailable'), { status: 503 });
+        }
         c.crew = { crewId: 'Crew 7', eta: '35 min', status: 'dispatched', location: body.faultLocation };
         step(c, 'WFM', 'Crew dispatched', `Crew 7 to ${body.faultLocation}, ETA 35 min`);
         return { crewId: c.crew.crewId, eta: c.crew.eta };
@@ -150,6 +156,15 @@ const actions = {
         }
         step(c, 'Crew', 'Crew report sent', `${report.lineClear ? 'Line clear' : 'Not clear'}: ${report.notes}`);
         return { sent: true };
+    },
+    // Takes a system down or brings it back: {name: 'WFM', status: 'down' | 'up'}.
+    'POST /api/systems': (body) => {
+        if (!(body.name in state.systems) || !['up', 'down'].includes(body.status)) {
+            throw Object.assign(new Error('name must be OMS, SCADA, CRM or WFM; status up or down'), { status: 400 });
+        }
+        state.systems[body.name] = body.status;
+        publish();
+        return state.systems;
     },
     'POST /api/reset': () => {
         state = fresh();
