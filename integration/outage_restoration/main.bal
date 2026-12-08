@@ -31,7 +31,8 @@ service /outages on httpDefaultListener {
         string|error started = outageAgent.runWithId(outageId, "Restore power for this outage", signal);
         if started is workflow:InstanceAlreadyExistsError {
             // Already being restored: the report joins the running agent as a chat turn.
-            string reply = check chat(outageId, string `${payload.customerName}: My power is out at ${payload.address}.`);
+            string message = string `${payload.customerName}: My power is out at ${payload.address}.`;
+            string reply = check chat(outageId, message);
             return {outageId, joined: true, reply};
         }
         _ = check started;

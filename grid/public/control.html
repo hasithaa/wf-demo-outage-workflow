@@ -104,9 +104,10 @@
       : '<li class="empty">No outage. Report one from the customer app, or from the street lights.</li>';
     document.getElementById('lamps').innerHTML = Object.entries(state.lights || {}).map(([id, s]) =>
       `<div class="lamp ${s.replace(' ', '-')}"><i></i>${esc(id)}</div>`).join('');
+    // Every message that reached the integration is a report, the filtered lamp faults too.
     const r = state.reports || {};
     const runs = Object.keys(state.cases).length;
-    document.getElementById('counter').innerHTML = `<b>${(r.lights || 0) + (r.customers || 0)}</b> reports · `
+    document.getElementById('counter').innerHTML = `<b>${(r.lights || 0) + (r.filtered || 0) + (r.customers || 0)}</b> reports · `
       + `<b>${r.filtered || 0}</b> filtered · <b>${runs}</b> agent run${runs === 1 ? '' : 's'}`;
   });
   document.getElementById('supply-lost').onclick = () => post('/api/lights/supply-lost');

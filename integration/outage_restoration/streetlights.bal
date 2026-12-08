@@ -23,7 +23,7 @@ listener mqtt:Listener streetLights = new (mqttBrokerUrl, "outage-restoration", 
 
 service on streetLights {
     remote function onMessage(mqtt:Message message) returns error? {
-        StreetLightFault fault = check (check string:fromBytes(message.payload)).fromJsonStringWithType();
+        StreetLightFault fault = check (check string:fromBytes(message.payload)).fromJsonStringWithType(StreetLightFault);
         // Only a lost supply is an outage; a lamp fault goes to maintenance.
         if fault.errorCode != "NO_SUPPLY" {
             log:printInfo("Not an outage", lightId = fault.lightId, errorCode = fault.errorCode);
