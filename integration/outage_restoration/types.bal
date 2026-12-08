@@ -15,11 +15,12 @@
 // under the License.
 
 
-type OutageReport record {|
-    string caseId;
-    string customerId;
-    string customerName;
-    string address;
+// What starts a breakdown agent: the feeder and who noticed. No customer data.
+type OutageSignal record {|
+    string breakdownId;
+    string feederId;
+    string channel;
+    string noticedAt;
 |};
 
 type FaultAssessment record {|
@@ -49,14 +50,6 @@ type OutageResult record {|
     string reason;
 |};
 
-type OutageSignal record {|
-    string outageId;
-    string feederId;
-    string channel;
-    string reportedBy;
-    string location;
-|};
-
 type StreetLightFault record {|
     string lightId;
     string feederId;
@@ -64,17 +57,29 @@ type StreetLightFault record {|
     string location;
 |};
 
-type FeederLookup record {|
+// One customer's details, from CRM: the only customer data a customer agent holds.
+type CustomerSession record {|
+    string customerId;
+    string name;
+    string address;
     string feederId;
 |};
 
+// What anyone may know about a feeder: no customer data.
+type OutageStatus record {|
+    string feederId;
+    string stage;
+    string? faultLocation;
+    string? crewId;
+    string? eta;
+    int customersAffected;
+|};
+
 type ChatMessage record {|
-    string customerName;
     string text;
 |};
 
-type OutageStart record {|
-    string outageId;
-    boolean joined;
-    string? reply;
+type SessionResult record {|
+    "CLOSED" status;
+    string reason;
 |};

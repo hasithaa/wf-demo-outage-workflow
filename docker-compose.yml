@@ -2,8 +2,8 @@
 #
 #   grid         the utility's systems (simulated) and the demo screens               :8090
 #                  /          control room: the operator signs in and approves switching
-#                  /customer  Elena's phone      /crew   the field crew's tablet
-#   integration  outage_restoration, built in Choreo Integrator: the durable agent   :9090
+#                  /customers the customers' phones     /crew   the field crew's tablet
+#   integration  outage_restoration, built in Choreo Integrator: the agents          :9090
 #   thunder      Thunder, the identity provider: sign-in for the control room and ICP   :8095 (sam@example.com / demo12345)
 #   icp          Integration Control Plane 2.1.0: runs and traces                     :9446 (SSO, or admin / admin)
 #   temporal     the durable workflow runtime                                        :7233

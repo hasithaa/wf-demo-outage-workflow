@@ -37,7 +37,7 @@
       document.getElementById('report').style.display = 'none';
       return;
     }
-    job.innerHTML = `<h2>Job · case ${esc(c.caseId)}</h2><b>${esc(c.crew.location)}</b>
+    job.innerHTML = `<h2>Job · ${esc(c.caseId)}</h2><b>${esc(c.crew.location)}</b>
       <span class="muted">${esc(c.feederId)} · ${esc(c.customersAffected)} customers out · status: ${esc(c.crew.status)}</span>`;
     const open = c.crew.status === 'dispatched';
     document.getElementById('report').style.display = open ? '' : 'none';

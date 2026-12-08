@@ -81,7 +81,7 @@
     </section>
   </div>
   <section class="panel">
-    <h2>What the agent did</h2>
+    <h2>What the breakdown agent did</h2>
     <ul class="steps" id="steps"></ul>
   </section>
 </main>
@@ -95,20 +95,22 @@
       `<div class="feeder ${s}"><div class="bolt">${glyph[s]}</div><div>${esc(name)}</div><span class="pill ${s}">${s}</span></div>`).join('');
     const c = latest(state);
     document.getElementById('case').innerHTML = c ? `
-      <div><span class="muted">Case</span><b>${esc(c.caseId)}</b></div>
-      <div><span class="muted">Reported by</span><b>${esc(c.reportedBy)}</b></div>
+      <div><span class="muted">Breakdown</span><b>${esc(c.caseId)}</b></div>
+      <div><span class="muted">Feeder</span><b>Feeder ${esc(c.feederId)}</b></div>
       <div><span class="muted">Crew</span><b>${esc(c.crew ? `${c.crew.crewId} · ${c.crew.status}` : '—')}</b></div>
       <div><span class="muted">Power</span><b>${c.restored ? 'Restored' : 'Out'}</b></div>` : '';
     document.getElementById('steps').innerHTML = c && c.steps.length
       ? c.steps.map((s) => `<li><span class="time">${time(s.at)}</span><span class="sys">${esc(s.system)}</span><span><b>${esc(s.label)}</b><br><span class="muted">${esc(s.detail)}</span></span></li>`).join('')
-      : '<li class="empty">No outage. Report one from the customer app, or from the street lights.</li>';
+      : '<li class="empty">No breakdown. The street lights report one, or a customer does.</li>';
     document.getElementById('lamps').innerHTML = Object.entries(state.lights || {}).map(([id, s]) =>
       `<div class="lamp ${s.replace(' ', '-')}"><i></i>${esc(id)}</div>`).join('');
     // Every message that reached the integration is a report, the filtered lamp faults too.
     const r = state.reports || {};
-    const runs = Object.keys(state.cases).length;
+    const breakdowns = Object.keys(state.cases).length;
+    const customers = (state.customerAgents || []).length;
     document.getElementById('counter').innerHTML = `<b>${(r.lights || 0) + (r.filtered || 0) + (r.customers || 0)}</b> reports · `
-      + `<b>${r.filtered || 0}</b> filtered · <b>${runs}</b> agent run${runs === 1 ? '' : 's'}`;
+      + `<b>${r.filtered || 0}</b> filtered · <b>${breakdowns}</b> breakdown agent${breakdowns === 1 ? '' : 's'} · `
+      + `<b>${customers}</b> customer agent${customers === 1 ? '' : 's'}`;
   });
   document.getElementById('supply-lost').onclick = () => post('/api/lights/supply-lost');
   document.getElementById('lamp-fault').onclick = () => post('/api/lights/lamp-fault', { lightId: 'SL-1205' });
@@ -133,7 +135,7 @@
   const me = user();
   const box = document.getElementById('approvals');
   const signin = document.getElementById('signin');
-  const LABELS = { caseId: 'Case', feederId: 'Feeder', action: 'Action' };
+  const LABELS = { breakdownId: 'Breakdown', feederId: 'Feeder', faultLocation: 'Location', action: 'Action' };
   const decided = new Set();
   let seen = null;
 

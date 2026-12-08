@@ -17,30 +17,54 @@
 
 import ballerina/workflow;
 
+// The grid side: a breakdown agent finds the fault, isolates it, sends a crew and re-energises the line.
+
 @workflow:Activity
-function assessFault(string caseId, string customerId) returns FaultAssessment|error {
-    FaultAssessment assessment = check gridClient->post("/oms/assess", {caseId, customerId});
+function assessFault(string breakdownId, string feederId) returns FaultAssessment|error {
+    FaultAssessment assessment = check gridClient->post("/oms/assess", {caseId: breakdownId, feederId});
     return assessment;
 }
 
 @workflow:Activity
-function planSwitching(string caseId, string feederId) returns SwitchingPlan|error {
-    SwitchingPlan plan = check gridClient->post("/scada/switching-plan", {caseId, feederId});
+function planSwitching(string breakdownId, string feederId) returns SwitchingPlan|error {
+    SwitchingPlan plan = check gridClient->post("/scada/switching-plan", {caseId: breakdownId, feederId});
     return plan;
 }
 
 @workflow:Activity
-function notifyCustomer(string caseId, string customerId, string message) returns error? {
-    json _ = check gridClient->post("/crm/notify", {caseId, customerId, message});
+function notifyCustomers(string breakdownId, string feederId, string message) returns error? {
+    json _ = check gridClient->post("/crm/notify", {caseId: breakdownId, feederId, message});
 }
 
 @workflow:Activity
-function dispatchCrew(string caseId, string feederId, string faultLocation) returns CrewDispatch|error {
-    CrewDispatch dispatch = check gridClient->post("/wfm/dispatch", {caseId, feederId, faultLocation});
+function dispatchCrew(string breakdownId, string feederId, string faultLocation) returns CrewDispatch|error {
+    CrewDispatch dispatch = check gridClient->post("/wfm/dispatch", {caseId: breakdownId, feederId, faultLocation});
     return dispatch;
 }
 
 @workflow:Activity
-function restoreLine(string caseId, string feederId, string action) returns error? {
-    json _ = check gridClient->post("/scada/restore", {caseId, feederId, action});
+function restoreLine(string breakdownId, string feederId, string action) returns error? {
+    json _ = check gridClient->post("/scada/restore", {caseId: breakdownId, feederId, action});
+}
+
+// The customer side: a customer agent reads the feeder's status and reports an outage the grid has not seen.
+
+@workflow:Activity
+function outageStatus(string feederId) returns OutageStatus|error {
+    OutageStatus status = check gridClient->post("/oms/status", {feederId});
+    return status;
+}
+
+@workflow:Activity
+function reportOutage(string customerId, string feederId) returns string|error {
+    json _ = check gridClient->post("/oms/report", {customerId, feederId});
+    return startBreakdown(feederId, "customer", "reported by a customer");
+}
+
+// Starts the feeder's breakdown agent, or uses the one already running: one agent per breakdown.
+function startBreakdown(string feederId, string channel, string noticedAt) returns string|error {
+    string breakdownId = string `breakdown-feeder-${feederId}`;
+    OutageSignal signal = {breakdownId, feederId, channel, noticedAt};
+    return breakdownAgent.runWithId(breakdownId, "Restore power on this feeder", signal,
+            ifRunning = workflow:USE_EXISTING);
 }

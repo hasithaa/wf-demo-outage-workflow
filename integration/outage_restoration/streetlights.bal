@@ -17,7 +17,6 @@
 
 import ballerina/log;
 import ballerina/mqtt;
-import ballerina/workflow;
 
 listener mqtt:Listener streetLights = new (mqttBrokerUrl, "outage-restoration", "streetlights/+/fault");
 
@@ -29,11 +28,7 @@ service on streetLights {
             log:printInfo("Not an outage", lightId = fault.lightId, errorCode = fault.errorCode);
             return;
         }
-        string outageId = string `outage-feeder-${fault.feederId}`;
-        OutageSignal signal = {outageId, feederId: fault.feederId, channel: "street lights", reportedBy: fault.lightId,
-            location: fault.location};
-        // Every light on the feeder reports: the first starts the run, the rest join it.
-        _ = check outageAgent.runWithId(outageId, "Restore power for this outage", signal,
-                ifRunning = workflow:USE_EXISTING);
+        // Every light on the feeder reports: the first starts the breakdown agent, the rest join it.
+        _ = check startBreakdown(fault.feederId, "street lights", fault.location);
     }
 }

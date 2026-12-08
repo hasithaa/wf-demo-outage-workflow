@@ -1,12 +1,15 @@
-# Outage restoration with a durable agent
+# One AI agent runs the outage: the grid's sensors and every customer, at the same time
 
-A storm brings down a power line on Feeder 12. The smart street lights on the feeder report it over MQTT, and Elena
-reports it from her phone. Both start the same durable agent, built in Choreo Integrator: one run per feeder, so the
-outage is handled once. The agent locates the fault, plans the switching, updates every customer on the feeder,
-dispatches a crew and waits for the crew's report, across a shift change and a restart. Elena can ask it questions on
-chat while it works. Re-energising the line is the one step it cannot take alone: the control-room operator signs in with
-Thunder and approves it in the control room, a page of the utility's own built on the Workflow Management API. The
-Integration Control Plane (ICP) shows every run and its trace, with sign-in through Thunder too.
+A storm brings down a power line on Feeder 12. The smart street lights on the feeder notice first and report it over
+MQTT. One breakdown agent, built in Choreo Integrator, takes the grid side: it locates the fault, plans the switching,
+tells every customer on the feeder, dispatches a crew and waits for the crew's report, across a shift change and a
+restart. Re-energising the line is the one step it cannot take alone: the control-room operator signs in with Thunder
+and approves it.
+
+Meanwhile customers write in. Each customer gets their own customer agent: it knows that one customer, reads the
+feeder's status (the stage, the crew, its ETA) and reports an outage the grid has not seen yet. Many customers, one
+breakdown agent, and no agent sees another customer's data. A lamp that fails on its own is not an outage: it is
+filtered out and starts nothing. The Integration Control Plane (ICP) shows every agent run and its trace.
 
 Illustrative scenario. Synthetic data.
 
@@ -15,7 +18,7 @@ Illustrative scenario. Synthetic data.
 | Service | What it is | Address |
 |---|---|---|
 | `grid` | The utility's systems, simulated (outage management, switching, customer messages, crew dispatch), and the demo screens | http://localhost:8090 |
-| `integration` | `outage_restoration`, built in Choreo Integrator: the `outageAgent` durable agent and the `/outages` HTTP service | http://localhost:9090 |
+| `integration` | `outage_restoration`, built in Choreo Integrator: the breakdown and customer agents, the MQTT service and the HTTP services | http://localhost:9090 |
 | `thunder` | Thunder, the identity provider: sign-in for the control room and ICP | https://localhost:8095 |
 | `icp` | Integration Control Plane 2.1.0: runs and traces | https://localhost:9446 (Sign in with SSO, or admin / admin) |
 | `mosquitto` | The MQTT broker the street lights publish to | localhost:1883 |
@@ -24,18 +27,22 @@ Illustrative scenario. Synthetic data.
 
 The screens:
 
-- http://localhost:8090/customer: Elena's phone. Report the power cut, read the updates and chat with the agent.
+- http://localhost:8090/customers: the customers' phones side by side, under the street lights of Mill Road. Elena
+  (CUS-1042) and Raj (CUS-1077) are connected; connect another customer by number (CUS-1090 Maya on Feeder 12, or
+  CUS-1408 Tom on Feeder 14, which has no smart lights). Each phone shows the utility's notices and the chat with that
+  customer's agent.
 - http://localhost:8090/crew: the field crew's tablet. See the job and send the crew report.
 - http://localhost:8090/: the control room. The network, the street lights on Feeder 12 (with buttons that make them
-  report), every step the agent took, and the operator's approvals.
-  Sign in as `sam@example.com` / `demo12345` (the Operator group in Thunder).
+  report), every step the breakdown agent took, the counters (reports, filtered, breakdown agents, customer agents)
+  and the operator's approvals. Sign in as `sam@example.com` / `demo12345` (the Operator group in Thunder).
 
 Thunder and ICP use the demo's own TLS certificate: accept it in the browser on first visit to
 https://localhost:8095 and https://localhost:9446.
 
 ## How it fits together
 
-- The phone and the crew tablet call the integration's HTTP service (`/outages`). The street lights publish to
+- The phones call the integration's chat service (`/customers/{customerId}/chat`) and the crew tablet its
+  `/breakdowns/{breakdownId}/crew-report`. The street lights publish to
   `streetlights/<lightId>/fault` on the MQTT broker; the integration's MQTT service subscribes.
 - The control room signs the operator in with Thunder (OIDC, PKCE) and calls the Workflow Management API with the
   access token: `GET review-activities?status=PENDING` lists the approvals the user may decide, and `POST
@@ -46,30 +53,41 @@ https://localhost:8095 and https://localhost:9446.
   (`db/06-icp-sso.sql`).
 - `scripts/token.sh sam@example.com` prints the operator's access token, for trying the API with curl.
 
-## The agent
+## The agents
 
 `integration/outage_restoration` holds the integration as Choreo Integrator writes it.
 
-- Tools (activities): `assessFault`, `planSwitching`, `notifyCustomer`, `dispatchCrew`, and `restoreLine`, which waits
-  for a Human Approval from the `Operator` role. If `dispatchCrew` fails, its retry policy hands the call to the
-  `Operator` role, who runs it again or lets it fail.
-- Input: `OutageSignal`, the outage ID, the feeder, the channel (customer or street lights), who reported it, where.
-- Events: `crewReport`, the crew's report from the field, received once per outage; and `chat`, a customer's message,
-  answered by the agent (while it waits for the crew too).
-- Result: `OutageResult`, `RESTORED` or `NOT_RESTORED`, and a reason. The run ends when the agent ends the
-  conversation.
-- One run per feeder: the run ID is `outage-feeder-<feeder>`, started with `runWithId`, so the same fault reported
-  twice is handled once.
-- MQTT service (`streetlights.bal`): a light's `NO_SUPPLY` starts the feeder's run, or joins it if it is running
-  (`ifRunning = USE_EXISTING`). Any other error code, such as `LAMP_FAULT`, is logged and starts nothing.
-- HTTP service: `POST /outages` looks up the customer's feeder and starts its run; if the run is already going, the
-  report joins it as a `chat` message and the agent's answer comes back. `POST /outages/{outageId}/chat` sends a
-  customer's question; `POST /outages/{outageId}/crew-report` sends the crew's report.
+**Breakdown agent** (`breakdownAgent`), one per breakdown: run ID `breakdown-feeder-<feeder>`.
+
+- Input: `OutageSignal`, the breakdown ID, the feeder, how it was noticed (street lights or a customer), where. No
+  customer data.
+- Tools: `assessFault`, `planSwitching`, `notifyCustomers` (everyone on the feeder), `dispatchCrew` and `restoreLine`,
+  which waits for a Human Approval from the `Operator` role. If `dispatchCrew` fails, its retry policy hands the call to
+  the `Operator` role, who runs it again or lets it fail.
+- Event: `crewReport`, the crew's report from the field.
+- Result: `OutageResult`, `RESTORED` or `NOT_RESTORED`, and a reason.
+
+**Customer agent** (`customerAgent`), one per customer: run ID `customer-<customerId>`.
+
+- Input: `CustomerSession`, that customer's ID, name, address and feeder, read from CRM by the chat service. The agent
+  has no tool that reads another customer.
+- Tools: `outageStatus` (the feeder's public status) and `reportOutage` (starts the feeder's breakdown agent, or adds
+  the report to the running one).
+- Event: `chat`, the customer's messages; each answer goes back to the phone. The agent ends the conversation when the
+  customer says goodbye, or after 12 hours.
+- Result: `SessionResult`, `CLOSED` and a reason.
+
+**Entry points**
+
+- MQTT service (`streetlights.bal`): a light's `NO_SUPPLY` starts the feeder's breakdown agent, or uses the one
+  already running (`ifRunning = USE_EXISTING`), so eight lights give one agent. Any other error code, such as
+  `LAMP_FAULT`, is logged and starts nothing.
+- `POST /customers/{customerId}/chat`: starts the customer's agent, or uses the running one, sends the message and
+  returns the answer.
+- `POST /breakdowns/{breakdownId}/crew-report`: the crew's report.
 
 The activities call the simulated systems in `grid` (`gridUrl`). The broker is `mqttBrokerUrl`
 (`tcp://mosquitto:1883`; `tcp://localhost:1883` when you run the integration from Choreo Integrator).
-
-The integration as built in video 07, before the street lights and chat, is the tag `video-07`.
 
 ## Run it
 
@@ -83,32 +101,35 @@ The integration as built in video 07, before the street lights and chat, is the 
    ```
 
    The first start takes a few minutes: ICP and Temporal create their databases.
-3. Open the three screens and ICP. In ICP, the `Operator` role is also given to the Super Admins group (admin).
+3. Open the screens and ICP. In ICP, the `Operator` role is also given to the Super Admins group (admin).
 
 ## The demo
 
-1. In the control room, press "Feeder 12 loses supply". The eight street lights go dark and each reports `NO_SUPPLY`
-   over MQTT: the first starts the run `outage-feeder-12`, the rest join it (the counter shows 8 reports, 1 run). The
-   agent locates the fault, plans the switching, tells every customer on the feeder and dispatches Crew 7, then waits
-   for the crew.
-2. Press "Lamp fault on SL-1205": a `LAMP_FAULT` is not an outage, so it starts nothing (1 filtered).
-3. On Elena's phone, report the power cut. Her feeder's run is already going, so her report joins it, and the agent
-   answers her. Ask it something, such as "When will my power be back?".
-4. Optional: restart the platform while it waits: `scripts/restart.sh`. Nothing is lost.
-5. On the crew tablet, send "Line is clear".
-6. In the control room, sign in as Sam. The approval for `restoreLine` shows the arguments the agent proposes:
+1. A lamp fails: in the control room, press "Lamp fault on SL-1205". A `LAMP_FAULT` is not an outage: the
+   integration logs it and starts nothing (1 filtered, 0 agents).
+2. Feeder 12 loses supply: press "Feeder 12 loses supply". The eight lights go dark and each reports `NO_SUPPLY`: one
+   breakdown agent starts (`breakdown-feeder-12`). It locates the fault, plans the switching, tells every customer on
+   the feeder (Elena's and Raj's phones show the notice), dispatches Crew 7 and waits for the crew.
+3. On the customers page, Elena asks "When will it be back?". Her customer agent starts, reads the feeder's status and
+   answers with the crew and its ETA.
+4. Connect CUS-1090 (Maya) and send "My power is out". She gets her own agent. Her report joins the breakdown agent that is
+   already running (no second one), and her agent tells her what is happening. The control room shows 1 breakdown agent, 2 customer agents.
+5. Optional: restart the platform while it waits: `scripts/restart.sh`. Nothing is lost.
+6. On the crew tablet, send "Line is clear".
+7. In the control room, sign in as Sam. The approval for `restoreLine` shows the arguments the agent proposes:
    approve it. (ICP's Human Tasks shows the same approval.)
-7. The feeder goes live, the lights come back on, Elena reads that power is back, and ICP shows one completed run
-   with its result and trace.
+8. The feeder goes live, the lights come back on, every phone reads that power is back, and the breakdown agent
+   completes with `RESTORED`. ICP shows it and each customer's agent, with its trace.
 
-Elena can also report first: her report starts the run, and the street lights join it.
+A customer can also be first: connect CUS-1408 (Tom, Feeder 14, no smart lights) and send "My power is out". His agent
+reports it, and since the grid knew nothing, a breakdown agent starts for Feeder 14.
 
 `scripts/reset.sh` clears the screens between runs.
 
 To show a failure, open the control room with `?systems` (for example `http://localhost:8090/?systems`) and take the
-Workforce system down before Elena reports. `dispatchCrew` fails, and a "Crew dispatch failed" review waits in the
-control room with the error and the arguments. Bring the system back, then choose Retry: the agent runs the call again
-and the crew is dispatched. Fail tells the agent the call failed instead.
+Workforce system down before the feeder loses supply. `dispatchCrew` fails, and a "Crew dispatch failed" review waits
+in the control room with the error and the arguments. Bring the system back, then choose Retry: the agent runs the
+call again and the crew is dispatched. Fail tells the agent the call failed instead.
 
 ## Build it yourself
 
@@ -127,8 +148,8 @@ outage-demo-icp-seed /s/outage.secret`). The Integrator's own ICP server stays o
 asks about it.
 
 For a quick test with no stack at all but `grid`: run it from the Integrator in memory with the Integrator's own ICP,
-start an outage with `curl -X POST localhost:9090/outages -H 'Content-Type: application/json' -d '{"caseId":
-"O-6001", "customerId": "CUS-1042", "customerName": "Elena", "address": "18 Mill Road, Riverside"}'`, send the crew
-report with `curl -X POST localhost:9090/outages/<workflowId>/crew-report -H 'Content-Type: application/json' -d
-'{"crewId": "Crew 7", "lineClear": true, "notes": "Line is clear"}'`, and approve in that ICP's Human Tasks (give
-the `Operator` role to Super Admins first).
+then chat as a customer whose feeder has no known outage, which starts a breakdown agent: `curl -X POST
+localhost:9090/customers/CUS-1408/chat -H 'Content-Type: application/json' -d '{"text": "My power is out"}'`. Send the
+crew report with `curl -X POST localhost:9090/breakdowns/breakdown-feeder-14/crew-report -H 'Content-Type:
+application/json' -d '{"crewId": "Crew 7", "lineClear": true, "notes": "Line is clear"}'`, and approve in that ICP's
+Human Tasks (give the `Operator` role to Super Admins first).
