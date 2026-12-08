@@ -165,7 +165,9 @@ const systems = {
     },
     'POST /scada/restore': (body) => {
         const c = caseOf(body);
-        state.feeders[body.feederId || 'Feeder 12'] = 'live';
+        // The agent may name the feeder "12" or "Feeder 12".
+        const feeder = /^\d+$/.test(String(body.feederId ?? '')) ? `Feeder ${body.feederId}` : body.feederId;
+        state.feeders[FEEDERS.includes(feeder) ? feeder : 'Feeder 12'] = 'live';
         for (const id of LIGHTS) {
             if (state.lights[id] === 'dark') {
                 state.lights[id] = 'on';
