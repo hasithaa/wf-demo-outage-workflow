@@ -45,6 +45,36 @@ type CrewReport record {|
 |};
 
 type OutageResult record {|
-    string status;
+    "RESTORED"|"NOT_RESTORED" status;
     string reason;
+|};
+
+type OutageSignal record {|
+    string outageId;
+    string feederId;
+    string channel;
+    string reportedBy;
+    string location;
+|};
+
+type StreetLightFault record {|
+    string lightId;
+    string feederId;
+    string errorCode;
+    string location;
+|};
+
+type FeederLookup record {|
+    string feederId;
+|};
+
+type ChatMessage record {|
+    string customerName;
+    string text;
+|};
+
+type OutageStart record {|
+    string outageId;
+    boolean joined;
+    string? reply;
 |};

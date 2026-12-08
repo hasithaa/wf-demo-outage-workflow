@@ -33,6 +33,16 @@
   .system button { font-size: 12px; padding: 4px 10px; }
   .task.failure { border-color: var(--red); }
   .task .error { color: var(--red); font-family: var(--mono, monospace); font-size: 13px; margin-top: 6px; }
+  .lights { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .lights .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+  .lamp { width: 64px; text-align: center; font-size: 11px; color: var(--muted); }
+  .lamp i { display: block; width: 18px; height: 18px; margin: 0 auto 3px; border-radius: 50%; background: #f5c542;
+    box-shadow: 0 0 10px #f5c542; }
+  .lamp.dark i { background: #2a3350; box-shadow: none; }
+  .lamp.lamp-fault i { background: var(--amber); box-shadow: none; outline: 2px solid var(--red); }
+  .lights button { font-size: 12px; padding: 4px 10px; }
+  .counter { margin-left: auto; font-size: 13px; }
+  .counter b { font-size: 15px; }
 </style>
 </head>
 <body>
@@ -51,6 +61,15 @@
       <h2>Network</h2>
       <div class="feeders" id="feeders"></div>
       <div class="case" id="case"></div>
+      <div class="lights">
+        <div class="row"><span class="muted">Street lights · Feeder 12 · MQTT</span>
+          <span class="counter" id="counter"></span></div>
+        <div class="row" id="lamps"></div>
+        <div class="row">
+          <button class="ghost" id="supply-lost">Feeder 12 loses supply</button>
+          <button class="ghost" id="lamp-fault">Lamp fault on SL-1205</button>
+        </div>
+      </div>
     </section>
     <section class="panel" id="systems-panel" hidden>
       <h2>Systems</h2>
@@ -77,13 +96,21 @@
     const c = latest(state);
     document.getElementById('case').innerHTML = c ? `
       <div><span class="muted">Case</span><b>${esc(c.caseId)}</b></div>
-      <div><span class="muted">Customer</span><b>${esc(c.customerName)}</b></div>
+      <div><span class="muted">Reported by</span><b>${esc(c.reportedBy)}</b></div>
       <div><span class="muted">Crew</span><b>${esc(c.crew ? `${c.crew.crewId} · ${c.crew.status}` : '—')}</b></div>
       <div><span class="muted">Power</span><b>${c.restored ? 'Restored' : 'Out'}</b></div>` : '';
     document.getElementById('steps').innerHTML = c && c.steps.length
       ? c.steps.map((s) => `<li><span class="time">${time(s.at)}</span><span class="sys">${esc(s.system)}</span><span><b>${esc(s.label)}</b><br><span class="muted">${esc(s.detail)}</span></span></li>`).join('')
-      : '<li class="empty">No outage. Report one from the customer app.</li>';
+      : '<li class="empty">No outage. Report one from the customer app, or from the street lights.</li>';
+    document.getElementById('lamps').innerHTML = Object.entries(state.lights || {}).map(([id, s]) =>
+      `<div class="lamp ${s.replace(' ', '-')}"><i></i>${esc(id)}</div>`).join('');
+    const r = state.reports || {};
+    const runs = Object.keys(state.cases).length;
+    document.getElementById('counter').innerHTML = `<b>${(r.lights || 0) + (r.customers || 0)}</b> reports · `
+      + `<b>${r.filtered || 0}</b> filtered · <b>${runs}</b> agent run${runs === 1 ? '' : 's'}`;
   });
+  document.getElementById('supply-lost').onclick = () => post('/api/lights/supply-lost');
+  document.getElementById('lamp-fault').onclick = () => post('/api/lights/lamp-fault', { lightId: 'SL-1205' });
   document.getElementById('reset').onclick = () => post('/api/reset');
   const SYSTEMS = { OMS: 'Outage management', SCADA: 'SCADA', CRM: 'Customer messages', WFM: 'Workforce' };
   watch((state) => {

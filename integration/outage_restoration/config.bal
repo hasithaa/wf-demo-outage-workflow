@@ -16,3 +16,4 @@
 
 
 configurable string gridUrl = "http://grid:8090";
+configurable string mqttBrokerUrl = "tcp://mosquitto:1883";

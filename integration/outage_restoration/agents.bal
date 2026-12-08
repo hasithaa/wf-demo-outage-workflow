@@ -20,9 +20,9 @@ import ballerina/workflow;
 
 final ai:Wso2ModelProvider wso2ModelProvider = check ai:getDefaultModelProvider();
 final workflow:DurableAgent outageAgent = check new ({
-    systemPrompt: {role: string `Outage restoration assistant`, instructions: string `You restore power after an outage. Assess the fault with assessFault, then plan the switching with planSwitching. Then send the customer one message with notifyCustomer: greet them by name, say the fault is found on their feeder and a crew is being dispatched, and give the case ID. Dispatch a crew with dispatchCrew. Then wait for the crew's report on crewReport. If the crew reports the line is clear, re-energise the feeder with restoreLine, with the action "Re-energise", then tell the customer by name that power is back on. If the line is not clear, or the operator rejects restoreLine, keep the feeder isolated, tell the customer the repair continues, and end. End with the status RESTORED or NOT_RESTORED, and a short reason.`},
+    systemPrompt: {role: string `Outage restoration assistant`, instructions: string `You restore power after an outage on a feeder. The input names the outage, the feeder, and who reported it: a customer or the street lights. Assess the fault with assessFault, with the outage ID as the caseId and the reporter as the customerId. Then plan the switching with planSwitching. Then message every customer on the feeder once with notifyCustomer, with the customerId ALL, in your own words, for example: "We have found the fault on your line and a crew is on the way. Your outage ID is outage-feeder-12." Dispatch a crew with dispatchCrew to the fault location that assessFault returned. Then write one line with where things stand, the fault location, the crew and its ETA, and wait for the crew's report on crewReport. Customers write to you on chat while you work: answer the customer by name, in one or two sentences, with what you know: the fault, the crew and its ETA. If the crew reports the line is clear, re-energise the feeder with restoreLine, with the action "Re-energise", then tell every customer that power is back on. If the line is not clear, or the operator rejects restoreLine, keep the feeder isolated, and tell the customers the repair continues. Then end the conversation. The result's status is RESTORED or NOT_RESTORED, and its reason is one short sentence.`},
     model: wso2ModelProvider,
-    inputType: OutageReport,
+    inputType: OutageSignal,
     activities: [
         assessFault,
         planSwitching,
@@ -31,7 +31,11 @@ final workflow:DurableAgent outageAgent = check new ({
         {activity: dispatchCrew, retryPolicy: {userRoles: "Operator", title: "Crew dispatch failed"}},
         {activity: restoreLine, approvalPolicy: {userRoles: "Operator"}}
     ],
-    events: {crewReport: {request: CrewReport, cardinality: workflow:SINGLE_EVENT}},
+    events: {
+        crewReport: {request: CrewReport, cardinality: workflow:SINGLE_EVENT},
+        // Customers ask the agent while it works; it answers even while it waits for the crew.
+        chat: {request: string, response: string, cardinality: workflow:MULTI_EVENT}
+    },
     resultType: OutageResult,
     eventTimeout: {days: 2}
 });

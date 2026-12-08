@@ -16,10 +16,12 @@
 
 
 // The utility's systems for the outage demo, simulated: outage management (OMS), switching (SCADA), customer
-// messages (CRM) and crew dispatch (WFM). The integration's activities call these; three screens watch them:
-// /customer (Elena's phone), /crew (the field crew's tablet) and / (the control room, where the operator signs in
-// with Thunder and approves switching through the Workflow Management API).
+// messages (CRM), crew dispatch (WFM) and the smart street lights on Feeder 12, which report faults over MQTT. The
+// integration's activities call these; three screens watch them: /customer (Elena's phone, with her chat to the agent),
+// /crew (the field crew's tablet) and / (the control room, where the operator signs in with Thunder and approves
+// switching through the Workflow Management API).
 import http from 'node:http';
+import net from 'node:net';
 import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,10 +32,13 @@ const INTEGRATION_URL = process.env.INTEGRATION_URL || 'http://integration:9090'
 const MANAGEMENT_URL = process.env.MANAGEMENT_URL || 'http://integration:8234';
 const THUNDER_URL = process.env.THUNDER_URL || 'https://thunder:8090';
 const ICP_URL = process.env.ICP_PUBLIC_URL || 'https://localhost:9446';
+const MQTT_URL = process.env.MQTT_URL || 'mqtt://mosquitto:1883';
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
 
 const CUSTOMER = { customerId: 'CUS-1042', customerName: 'Elena', address: '18 Mill Road, Riverside' };
 const FEEDERS = ['Feeder 10', 'Feeder 11', 'Feeder 12', 'Feeder 13', 'Feeder 14'];
+// The smart street lights along Mill Road, all on Feeder 12.
+const LIGHTS = Array.from({ length: 8 }, (_, i) => `SL-12${String(i + 1).padStart(2, '0')}`);
 
 let state = fresh();
 let caseNo = 5520;
@@ -44,6 +49,12 @@ function fresh() {
         feeders: Object.fromEntries(FEEDERS.map((f) => [f, 'live'])),
         // The four systems; the control room can take one down to show the agent's failure handling.
         systems: { OMS: 'up', SCADA: 'up', CRM: 'up', WFM: 'up' },
+        lights: Object.fromEntries(LIGHTS.map((id) => [id, 'on'])),
+        // What reached the integration: street-light messages and customer reports.
+        reports: { lights: 0, filtered: 0, customers: 0 },
+        // Elena's chat with the agent, and the outage she reported.
+        chat: [],
+        elena: { outageId: '', reported: false },
         cases: {},
         icpUrl: ICP_URL,
     };
@@ -62,20 +73,65 @@ function step(c, system, label, detail) {
     publish();
 }
 
-// A case the screens did not open (a run started with curl) opens on the systems' first call.
+// One case per outage run: the case ID is the run's ID (outage-feeder-12). It opens on the run's first call to a
+// system, whichever channel started it.
 function caseOf(body) {
     if (!body.caseId) {
         throw Object.assign(new Error('no caseId'), { status: 400 });
     }
     if (!state.cases[body.caseId]) {
-        state.cases[body.caseId] = { caseId: body.caseId, ...CUSTOMER, workflowId: '', steps: [], messages: [], crew: null,
-            restored: false, reportedAt: new Date().toISOString() };
+        const c = { caseId: body.caseId, workflowId: body.caseId, reportedBy: String(body.customerId ?? ''), steps: [],
+            messages: [], crew: null, restored: false, reportedAt: new Date().toISOString() };
+        state.cases[body.caseId] = c;
+        step(c, 'Integration', 'Agent started', `${c.caseId}, reported by ${c.reportedBy || 'a customer'}`);
     }
     return state.cases[body.caseId];
 }
 
+// Publishes MQTT 3.1.1 messages at QoS 0 on one connection; `each` runs before each message is sent.
+function mqttPublish(messages, each = () => undefined, gapMs = 0) {
+    const url = new URL(MQTT_URL);
+    const str = (v) => {
+        const b = Buffer.from(v);
+        return Buffer.concat([Buffer.from([b.length >> 8, b.length & 255]), b]);
+    };
+    const packet = (type, body) => {
+        const len = [];
+        let n = body.length;
+        do {
+            let digit = n % 128;
+            n = Math.floor(n / 128);
+            len.push(n > 0 ? digit | 128 : digit);
+        } while (n > 0);
+        return Buffer.concat([Buffer.from([type, ...len]), body]);
+    };
+    return new Promise((resolve, reject) => {
+        const sock = net.connect(Number(url.port || 1883), url.hostname);
+        sock.on('error', reject);
+        sock.on('connect', () => sock.write(packet(0x10, Buffer.concat([str('MQTT'), Buffer.from([4, 2, 0, 60]),
+            str(`grid-${Date.now()}`)]))));
+        sock.once('data', async (ack) => {
+            if (ack[0] !== 0x20 || ack[3] !== 0) {
+                sock.destroy();
+                return reject(new Error('the MQTT broker refused the connection'));
+            }
+            for (const [i, m] of messages.entries()) {
+                each(m, i);
+                sock.write(packet(0x30, Buffer.concat([str(m.topic), Buffer.from(JSON.stringify(m.payload))])));
+                await new Promise((r) => setTimeout(r, gapMs));
+            }
+            sock.end(packet(0xe0, Buffer.alloc(0)), resolve);
+        });
+    });
+}
+
+const lightFault = (lightId, errorCode) => ({ topic: `streetlights/${lightId}/fault`,
+    payload: { lightId, feederId: '12', errorCode, location: `Mill Road, lamp ${Number(lightId.slice(-2))}` } });
+
 // The systems the integration's activities call.
 const systems = {
+    // The feeder that serves an address: the integration names the outage after it.
+    'POST /oms/feeder': () => ({ feederId: '12' }),
     'POST /oms/assess': (body) => {
         const c = caseOf(body);
         Object.assign(c, { feederId: 'Feeder 12', faultLocation: 'Pole 12-47, Mill Road', customersAffected: 214 });
@@ -92,8 +148,9 @@ const systems = {
     },
     'POST /crm/notify': (body) => {
         const c = caseOf(body);
+        // customerId ALL: every customer on the feeder, Elena among them.
         c.messages.push({ at: new Date().toISOString(), text: String(body.message ?? '') });
-        step(c, 'CRM', 'Customer updated', body.message);
+        step(c, 'CRM', body.customerId === 'ALL' ? 'Customers updated' : 'Customer updated', body.message);
         return { delivered: true };
     },
     'POST /wfm/dispatch': (body) => {
@@ -109,6 +166,11 @@ const systems = {
     'POST /scada/restore': (body) => {
         const c = caseOf(body);
         state.feeders[body.feederId || 'Feeder 12'] = 'live';
+        for (const id of LIGHTS) {
+            if (state.lights[id] === 'dark') {
+                state.lights[id] = 'on';
+            }
+        }
         c.restored = true;
         step(c, 'SCADA', 'Line re-energised', `${body.feederId}: ${body.action}`);
         return { status: 'energised' };
@@ -117,27 +179,76 @@ const systems = {
 
 // What the screens do.
 const actions = {
-    // Elena's smart meter goes dark: open a case and start the agent.
+    // Elena reports a power cut: the integration starts the feeder's outage run, or her report joins the one running.
     'POST /api/outages': async () => {
-        const caseId = `O-${++caseNo}`;
-        const c = { caseId, ...CUSTOMER, workflowId: '', steps: [], messages: [], crew: null, restored: false, reportedAt: new Date().toISOString() };
-        state.cases[caseId] = c;
-        state.feeders['Feeder 12'] = 'fault';
-        step(c, 'Meter', 'Power out', `${CUSTOMER.address}`);
+        state.feeders['Feeder 12'] = state.feeders['Feeder 12'] === 'live' ? 'fault' : state.feeders['Feeder 12'];
+        state.reports.customers += 1;
+        state.elena.reported = true;
+        state.chat.push({ at: new Date().toISOString(), from: 'Elena', text: 'Reported a power cut' });
+        publish();
         const res = await fetch(`${INTEGRATION_URL}/outages`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ caseId, customerId: c.customerId, customerName: c.customerName, address: c.address }),
+            body: JSON.stringify({ caseId: `R-${++caseNo}`, ...CUSTOMER }),
         });
         const text = await res.text();
         if (!res.ok) {
-            step(c, 'Integration', 'Start failed', text.slice(0, 200));
+            state.elena.reported = false;
+            publish();
             throw Object.assign(new Error(text), { status: 502 });
         }
-        // The service returns the workflow ID as text/plain.
-        c.workflowId = text.trim().replace(/^"|"$/g, '');
-        step(c, 'Integration', 'Agent started', c.workflowId);
-        return { caseId, workflowId: c.workflowId };
+        const started = JSON.parse(text);
+        state.elena.outageId = started.outageId;
+        const c = caseOf({ caseId: started.outageId, customerId: CUSTOMER.customerName });
+        step(c, 'Customer', started.joined ? 'Report joined the run' : 'Power cut reported', `${CUSTOMER.customerName}, ${CUSTOMER.address}`);
+        if (started.reply) {
+            state.chat.push({ at: new Date().toISOString(), from: 'Agent', text: started.reply });
+            publish();
+        }
+        return started;
+    },
+    // Elena writes to the agent; its answer comes back on the same call.
+    'POST /api/chat': async (body) => {
+        const outageId = state.elena.outageId || Object.keys(state.cases).pop();
+        if (!outageId) {
+            throw Object.assign(new Error('no outage to ask about'), { status: 409 });
+        }
+        const text = String(body.text ?? '').trim();
+        state.chat.push({ at: new Date().toISOString(), from: 'Elena', text });
+        publish();
+        const res = await fetch(`${INTEGRATION_URL}/outages/${encodeURIComponent(outageId)}/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ customerName: CUSTOMER.customerName, text }),
+        });
+        const answer = await res.text();
+        if (!res.ok) {
+            throw Object.assign(new Error(answer), { status: 502 });
+        }
+        const reply = answer.trim().startsWith('"') ? JSON.parse(answer) : answer;
+        state.chat.push({ at: new Date().toISOString(), from: 'Agent', text: reply });
+        publish();
+        return { reply };
+    },
+    // Feeder 12 loses supply: every street light on it goes dark and reports NO_SUPPLY over MQTT.
+    'POST /api/lights/supply-lost': async () => {
+        state.feeders['Feeder 12'] = 'fault';
+        await mqttPublish(LIGHTS.map((id) => lightFault(id, 'NO_SUPPLY')), (m) => {
+            state.lights[m.payload.lightId] = 'dark';
+            state.reports.lights += 1;
+            publish();
+        }, 350);
+        return { published: LIGHTS.length };
+    },
+    // One lamp fails: a maintenance job, not an outage. The integration filters it out.
+    'POST /api/lights/lamp-fault': async (body) => {
+        const lightId = LIGHTS.includes(body.lightId) ? body.lightId : 'SL-1205';
+        await mqttPublish([lightFault(lightId, 'LAMP_FAULT')], () => {
+            state.lights[lightId] = 'lamp fault';
+            state.reports.filtered += 1;
+            publish();
+        });
+        return { published: 1 };
     },
     // The crew reports back from the field.
     'POST /api/crew-report': async (body) => {

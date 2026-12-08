@@ -92,6 +92,14 @@ services:
     ports:
       - "8095:8090"
 
+  # The street lights' MQTT broker.
+  mosquitto:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "1883:1883"
+
   integration:
     build:
       context: .
@@ -119,6 +127,8 @@ services:
         condition: service_started
       icp-seed:
         condition: service_completed_successfully
+      mosquitto:
+        condition: service_started
 
   grid:
     build: ./grid
@@ -128,6 +138,7 @@ services:
       MANAGEMENT_URL: ${MANAGEMENT_URL:-http://integration:8234}
       THUNDER_URL: https://thunder:8090
       ICP_PUBLIC_URL: https://localhost:9446
+      MQTT_URL: mqtt://mosquitto:1883
     ports:
       - "8090:8090"
 
