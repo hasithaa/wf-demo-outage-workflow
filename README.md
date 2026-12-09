@@ -1,4 +1,4 @@
-# One AI agent runs the outage: the grid's sensors and every customer, at the same time
+# One AI agent handles the outage, and every customer gets their own
 
 A storm brings down a power line on Feeder 12. The smart street lights on the feeder notice first and report it over
 MQTT. One breakdown agent, built in Choreo Integrator, takes the grid side: it locates the fault, plans the switching,

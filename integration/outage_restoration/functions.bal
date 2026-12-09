@@ -68,3 +68,9 @@ function startBreakdown(string feederId, string channel, string noticedAt) retur
     return breakdownAgent.runWithId(breakdownId, "Restore power on this feeder", signal,
             ifRunning = workflow:USE_EXISTING);
 }
+
+// Starts this customer's own agent, or joins the one already running: one agent per customer.
+function startCustomer(CustomerSession customer) returns string|error {
+    return customerAgent.runWithId(string `customer-${customer.customerId}`, "Help this customer", customer,
+            ifRunning = workflow:USE_EXISTING);
+}

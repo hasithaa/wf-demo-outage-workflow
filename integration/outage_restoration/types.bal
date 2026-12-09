@@ -75,7 +75,7 @@ type OutageStatus record {|
     int customersAffected;
 |};
 
-type ChatMessage record {|
+type CustomerMessage record {|
     string text;
 |};
 

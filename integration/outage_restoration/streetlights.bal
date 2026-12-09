@@ -23,12 +23,12 @@ listener mqtt:Listener streetLights = new (mqttBrokerUrl, "outage-restoration", 
 service on streetLights {
     remote function onMessage(mqtt:Message message) returns error? {
         StreetLightFault fault = check (check string:fromBytes(message.payload)).fromJsonStringWithType(StreetLightFault);
-        // Only a lost supply is an outage; a lamp fault goes to maintenance.
-        if fault.errorCode != "NO_SUPPLY" {
+        // Only a lost supply is an outage: every light on the feeder reports it, the first starts the breakdown agent
+        // and the rest join it. Anything else, such as a lamp fault, goes to maintenance.
+        if fault.errorCode == "NO_SUPPLY" {
+            _ = check startBreakdown(fault.feederId, "street lights", fault.location);
+        } else {
             log:printInfo("Not an outage", lightId = fault.lightId, errorCode = fault.errorCode);
-            return;
         }
-        // Every light on the feeder reports: the first starts the breakdown agent, the rest join it.
-        _ = check startBreakdown(fault.feederId, "street lights", fault.location);
     }
 }
