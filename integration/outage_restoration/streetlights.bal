@@ -17,6 +17,7 @@
 
 import ballerina/log;
 import ballerina/mqtt;
+import ballerina/workflow;
 
 listener mqtt:Listener streetLights = new (mqttBrokerUrl, "outage-restoration", "streetlights/+/fault");
 
@@ -26,7 +27,10 @@ service on streetLights {
         // Only a lost supply is an outage: every light on the feeder reports it, the first starts the breakdown agent
         // and the rest join it. Anything else, such as a lamp fault, goes to maintenance.
         if fault.errorCode == "NO_SUPPLY" {
-            _ = check startBreakdown(fault.feederId, "street lights", fault.location);
+            OutageSignal signal = {breakdownId: string `breakdown-feeder-${fault.feederId}`, feederId: fault.feederId,
+                channel: "street lights", noticedAt: fault.location};
+            _ = check breakdownAgent.runWithId(signal.breakdownId, "Restore power on this feeder", signal,
+                    ifRunning = workflow:USE_EXISTING);
         } else {
             log:printInfo("Not an outage", lightId = fault.lightId, errorCode = fault.errorCode);
         }

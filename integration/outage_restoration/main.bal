@@ -16,6 +16,7 @@
 
 
 import ballerina/http;
+import ballerina/workflow;
 import ballerina/workflow.management.rest as _;
 
 listener http:Listener httpDefaultListener = http:getDefaultListener();
@@ -24,7 +25,8 @@ service /customers on httpDefaultListener {
     // A customer writes: their own agent answers. It starts with the first message and stays for the next ones.
     resource function post [string customerId]/chat(@http:Payload CustomerMessage payload) returns string|error {
         CustomerSession customer = check gridClient->post("/crm/customer", {customerId});
-        string sessionId = check startCustomer(customer);
+        string sessionId = check customerAgent.runWithId(string `customer-${customerId}`, "Help this customer", customer,
+                ifRunning = workflow:USE_EXISTING);
         string token = check customerAgent.sendData(sessionId, "chat", payload.text);
         return customerAgent.waitForDataResult(sessionId, token);
     }

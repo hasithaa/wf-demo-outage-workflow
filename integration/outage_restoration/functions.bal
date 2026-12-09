@@ -58,19 +58,8 @@ function outageStatus(string feederId) returns OutageStatus|error {
 @workflow:Activity
 function reportOutage(string customerId, string feederId) returns string|error {
     json _ = check gridClient->post("/oms/report", {customerId, feederId});
-    return startBreakdown(feederId, "customer", "reported by a customer");
-}
-
-// Starts the feeder's breakdown agent, or uses the one already running: one agent per breakdown.
-function startBreakdown(string feederId, string channel, string noticedAt) returns string|error {
-    string breakdownId = string `breakdown-feeder-${feederId}`;
-    OutageSignal signal = {breakdownId, feederId, channel, noticedAt};
-    return breakdownAgent.runWithId(breakdownId, "Restore power on this feeder", signal,
-            ifRunning = workflow:USE_EXISTING);
-}
-
-// Starts this customer's own agent, or joins the one already running: one agent per customer.
-function startCustomer(CustomerSession customer) returns string|error {
-    return customerAgent.runWithId(string `customer-${customer.customerId}`, "Help this customer", customer,
+    OutageSignal signal = {breakdownId: string `breakdown-feeder-${feederId}`, feederId,
+        channel: "customer", noticedAt: "reported by a customer"};
+    return breakdownAgent.runWithId(signal.breakdownId, "Restore power on this feeder", signal,
             ifRunning = workflow:USE_EXISTING);
 }
